@@ -1,0 +1,47 @@
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_health():
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_create_project(monkeypatch, tmp_path):
+    from app import workspace
+
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
+    monkeypatch.setattr("app.graph.get_chat_model", lambda: None)
+    response = client.post("/api/projects", json={
+        "prompt": "Build a shopping app with a product catalog and checkout"
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["project_id"]
+    assert body["developer_results"][0]["generation_mode"] == "shopping_template"
+    assert len(body["developer_results"][0]["files"]) >= 8
+    assert body["test_results"]["passed"] is True
+    assert body["quality_gate"]["approved"] is True
+    project_dir = tmp_path / body["project_id"]
+    assert (project_dir / "frontend/src/App.jsx").is_file()
+    assert (project_dir / "backend/main.py").is_file()
+    assert "/api/orders" in (project_dir / "backend/main.py").read_text()
+
+
+def test_projects_and_activity_views_return_created_project():
+    response = client.post("/api/projects", json={
+        "prompt": "Build a project tracker for a small team"
+    })
+    project_id = response.json()["project_id"]
+
+    projects = client.get("/api/projects")
+    activity = client.get("/api/activity")
+
+    assert projects.status_code == 200
+    assert any(item["project_id"] == project_id for item in projects.json())
+    assert activity.status_code == 200
+    assert activity.json()
+    assert all("project_id" in item and "title" in item for item in activity.json())

@@ -1,0 +1,18 @@
+[project]
+name = "autonomous-ai-engineering-team"
+version = "0.1.0"
+description = "Multi-agent software development workflow"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi",
+  "uvicorn",
+  "langchain",
+  "langgraph",
+  "langchain-openai",
+  "langchain-google-genai",
+  "python-dotenv",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
