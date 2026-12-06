@@ -18,6 +18,29 @@ class FakeModel:
                 "acceptance_criteria": [],
                 "clarifications": [],
             }))
+        if prompt.startswith("Implement only this assigned task"):
+            task_text = prompt.split("Task: ", 1)[1].split("\nPreviously generated file paths:", 1)[0]
+            task = json.loads(task_text)
+            files = _load_template_files(
+                "generic",
+                "Simple List",
+                "Build a simple list application",
+            )
+            files["README.md"] = _readme("Simple List", "Build a simple list application")
+            if task["id"] == "T1":
+                files["backend/main.py"] = files["backend/main.py"].replace(
+                    'item["done"] = not item["done"]',
+                    'item["done"] = False',
+                )
+            owned = {
+                path: content for path, content in files.items()
+                if any(
+                    path == pattern
+                    or (pattern.endswith("/**") and path.startswith(pattern[:-2]))
+                    for pattern in task["files"]
+                )
+            }
+            return SimpleNamespace(content=json.dumps({"files": owned}))
         files = _load_template_files("generic", "Simple List", "Build a simple list application")
         files["backend/main.py"] = files["backend/main.py"].replace(
             'item["done"] = not item["done"]',
@@ -51,10 +74,6 @@ def test_failed_generated_tests_are_patched_and_retested(monkeypatch, tmp_path):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
 
     files = _load_template_files("generic", "Simple List", "Build a simple list application")
-    broken = files["backend/main.py"].replace(
-        'item["done"] = not item["done"]',
-        'item["done"] = False',
-    )
     fixed = files["backend/main.py"]
     model = FakeModel(fixed)
     monkeypatch.setattr(graph_module, "get_chat_model", lambda: model)

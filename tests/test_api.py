@@ -22,7 +22,10 @@ def test_create_project(monkeypatch, tmp_path):
     body = response.json()
     assert body["project_id"]
     assert body["developer_results"][0]["generation_mode"] == "shopping_template"
-    assert len(body["developer_results"][0]["files"]) >= 8
+    generated_paths = {
+        path for result in body["developer_results"] for path in result["files"]
+    }
+    assert len(generated_paths) >= 8
     assert body["test_results"]["passed"] is True
     assert body["quality_gate"]["approved"] is True
     project_dir = tmp_path / body["project_id"]

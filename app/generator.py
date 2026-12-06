@@ -114,6 +114,46 @@ def _load_template_files(kind: str, project_name: str, prompt: str) -> dict[str,
     return files
 
 
+def generate_task_files(
+    model,
+    task: dict[str, Any],
+    user_request: str,
+    requirements: dict[str, Any],
+    architecture: dict[str, Any],
+    existing_files: dict[str, str],
+) -> dict[str, str]:
+    response = model.invoke(
+        "Implement only this assigned task for the requested application. Return only a JSON object "
+        "with a files object mapping relative paths to complete file contents. Respect the provided "
+        "file ownership patterns and do not rewrite files already produced by another task. "
+        "Do not include secrets or shell scripts.\n\n"
+        f"User request: {user_request}\n"
+        f"Requirements: {json.dumps(requirements)}\n"
+        f"Architecture: {json.dumps(architecture)}\n"
+        f"Task: {json.dumps(task)}\n"
+        f"Previously generated file paths: {json.dumps(sorted(existing_files))}"
+    )
+    files = _read_model_files(response.content)
+    if not files:
+        raise ValueError(f"Developer task {task['id']} returned no files")
+    if len(files) > 40 or any(len(content.encode("utf-8")) > 100_000 for content in files.values()):
+        raise ValueError("Task output exceeds generated project size limits")
+    for path in files:
+        candidate = PurePosixPath(path)
+        if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
+            raise ValueError(f"Unsafe task-generated file path: {path}")
+        patterns = task.get("files", [])
+        if patterns and not any(
+            path == pattern
+            or (pattern.endswith("/**") and path.startswith(pattern[:-2]))
+            for pattern in patterns
+        ):
+            raise ValueError(f"Task {task['id']} attempted to write an unassigned file: {path}")
+        if path in existing_files:
+            raise ValueError(f"Task {task['id']} attempted to overwrite a file owned by another task: {path}")
+    return files
+
+
 def generate_project_files(prompt: str, project_name: str, model=None) -> tuple[dict[str, str], str, str | None]:
     if not project_name or project_name == "Generated Application":
         project_name = infer_project_name(prompt)
