@@ -1,5 +1,5 @@
 {
-  "name": "generated-application",
+  "name": "{{PROJECT_NAME_SLUG}}",
   "private": true,
   "version": "1.0.0",
   "type": "module",

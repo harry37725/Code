@@ -1,0 +1,7 @@
+node_modules/
+dist/
+__pycache__/
+.venv/
+.pytest_cache/
+.DS_Store
+.forge-test-deps-*/

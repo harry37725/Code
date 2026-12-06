@@ -10,6 +10,22 @@ def test_health():
     assert response.json()["status"] == "ok"
 
 
+def test_config_reports_provider_without_exposing_api_key(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-secret")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+
+    response = client.get("/api/config")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "provider": "OpenAI",
+        "model": "test-model",
+        "configured": True,
+    }
+    assert "not-a-real-secret" not in response.text
+
+
 def test_create_project(monkeypatch, tmp_path):
     from app import workspace
 
@@ -146,3 +162,48 @@ def test_events_endpoint_honors_last_event_id(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert "Code" in response.text
     assert "Plan" not in response.text
+
+
+def test_startup_marks_running_projects_failed_but_preserves_approval_waits(
+    monkeypatch, tmp_path
+):
+    from app import store
+
+    monkeypatch.setenv("FORGE_DB_PATH", str(tmp_path / "restart.sqlite3"))
+    store.initialize_store()
+    store.create_project("interrupted", "Build an app", {"errors": []})
+    store.create_project("paused", "Build another app", {"errors": []})
+    store.set_status("paused", "awaiting_approval")
+
+    assert store.fail_interrupted_projects() == ["interrupted"]
+    interrupted = store.get_project("interrupted")
+    paused = store.get_project("paused")
+
+    assert interrupted["status"] == "failed"
+    assert interrupted["state"]["current_stage"] == "failed"
+    assert "Interrupted by server restart" in interrupted["state"]["errors"]
+    assert paused["status"] == "awaiting_approval"
+
+
+def test_project_is_marked_failed_when_saving_run_state_raises(monkeypatch, tmp_path):
+    import sqlite3
+    from app import store
+    from app import main
+
+    monkeypatch.setenv("FORGE_DB_PATH", str(tmp_path / "write-failure.sqlite3"))
+    store.initialize_store()
+    store.create_project("write-failure", "Build an app", {"errors": []})
+
+    class BrokenGraph:
+        def stream(self, *_args, **_kwargs):
+            yield {"requirements": {"project_name": "Example"}}
+
+    def fail_save(*_args, **_kwargs):
+        raise sqlite3.OperationalError("state write failed")
+
+    monkeypatch.setattr(main, "graph", BrokenGraph())
+    monkeypatch.setattr(store, "save_project", fail_save)
+
+    main._run_project("write-failure", {})
+
+    assert store.get_project("write-failure")["status"] == "failed"

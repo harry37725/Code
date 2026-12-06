@@ -20,8 +20,19 @@ function App() {
   const [activeView, setActiveView] = useState("workspace");
   const [projects, setProjects] = useState([]);
   const [activity, setActivity] = useState([]);
+  const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch("/api/config")
+      .then((response) => {
+        if (!response.ok) throw new Error("Could not load LLM configuration");
+        return response.json();
+      })
+      .then(setConfig)
+      .catch((err) => setError(err.message));
+  }, []);
 
   useEffect(() => {
     const projectId = project?.project_id;
@@ -167,7 +178,14 @@ function App() {
             <span className="eyebrow">AUTONOMOUS WORKSPACE</span>
             <h1>{activeView === "projects" ? "Projects" : activeView === "activity" ? "Activity" : "Build new application"}</h1>
           </div>
-          <div className="status"><span /> {project?.status || "System ready"}</div>
+          <div className="header-status">
+            {config && <span className={config.configured ? "mode-badge llm" : "mode-badge template"}>
+              {config.configured
+                ? `LLM: ${config.provider} ${config.model}`
+                : "Template mode (no API key)"}
+            </span>}
+            <div className="status"><span /> {project?.status || "System ready"}</div>
+          </div>
         </header>
 
         {activeView === "workspace" && <section className="composer">
@@ -226,6 +244,7 @@ function App() {
                   {project.quality_gate?.approved ? "Approved" : "Pending"}
                 </strong></div>
                 <div><span>Tests</span><strong>{project.test_results?.passed ? "Passing" : "Failed"}</strong></div>
+                <div><span>Debug patches applied</span><strong>{project.debug_attempts_applied || 0}</strong></div>
                 {project.status === "awaiting_approval" && <div className="approval-actions">
                   <span>Approve implementation plan?</span>
                   <span><input value={approvalFeedback} onChange={(event) => setApprovalFeedback(event.target.value)} placeholder="Feedback (optional)" aria-label="Approval feedback" /><button onClick={() => submitDecision("approve")}>Approve</button><button onClick={() => submitDecision("reject")}>Reject</button></span>
@@ -243,6 +262,9 @@ function App() {
             <button className="project-item" key={item.project_id} onClick={() => openProject(item.project_id)}>
               <span className="project-icon"><Bot size={16} /></span>
               <span className="project-copy"><strong>{item.requirements?.project_name || "Generated application"}</strong><small>{item.user_request}</small></span>
+              {item.llm_status && item.llm_status !== "llm" && <span className="mode-warning">
+                {item.errors?.[0] || `Generation used fallback mode (${item.llm_status}).`}
+              </span>}
               <span className="project-stage">{item.current_stage}</span>
               <ChevronRight size={16} />
             </button>

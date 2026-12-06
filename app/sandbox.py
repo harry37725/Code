@@ -10,6 +10,14 @@ IMAGE = "python:3.12-slim"
 TIMEOUT_SECONDS = 120
 
 
+def _docker_user_args() -> list[str]:
+    get_uid = getattr(os, "getuid", None)
+    get_gid = getattr(os, "getgid", None)
+    if get_uid is None or get_gid is None:
+        return []
+    return ["--user", f"{get_uid()}:{get_gid()}"]
+
+
 def docker_install_command(
     workspace: Path,
     dependencies: Path,
@@ -25,6 +33,7 @@ def docker_install_command(
         "512m",
         "--cpus",
         "1",
+        *_docker_user_args(),
         "--mount",
         f"type=bind,source={workspace.resolve()},target=/app",
         "--mount",
@@ -59,6 +68,7 @@ def docker_test_command(
         "512m",
         "--cpus",
         "1",
+        *_docker_user_args(),
         "--mount",
         f"type=bind,source={workspace.resolve()},target=/app",
         "--mount",
@@ -139,8 +149,12 @@ def run_tests(workspace: Path) -> dict:
             "docker-unavailable",
         )
 
-    with tempfile.TemporaryDirectory(prefix=".forge-test-deps-", dir=workspace) as dependency_dir:
-        dependencies = Path(dependency_dir)
+    dependency_dir = tempfile.TemporaryDirectory(
+        prefix=".forge-test-deps-",
+        dir=workspace,
+    )
+    try:
+        dependencies = Path(dependency_dir.name)
         try:
             install = subprocess.run(
                 docker_install_command(workspace, dependencies, docker),
@@ -174,6 +188,11 @@ def run_tests(workspace: Path) -> dict:
             return _result(False, -1, f"Generated tests timed out after {TIMEOUT_SECONDS}s.\n{output}", "docker")
         except OSError as exc:
             return _result(False, -1, f"Unable to run generated tests in Docker: {exc}", "docker")
+    finally:
+        try:
+            dependency_dir.cleanup()
+        except OSError:
+            shutil.rmtree(dependency_dir.name, ignore_errors=True)
     return _result(
         tests.returncode == 0,
         tests.returncode,

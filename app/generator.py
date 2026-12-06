@@ -8,16 +8,28 @@ TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
 
 
 def infer_project_name(prompt: str) -> str:
-    words = set(re.findall(r"[a-z]+", prompt.lower()))
-    if words & {"shop", "shopping", "store", "ecommerce", "marketplace", "cart"}:
-        return "Shopping App"
-    if words & {"chatbot", "chat"}:
-        return "Chatbot"
-    if "gallery" in words and "photo" in words:
-        return "Photo Gallery"
-    if "task" in words and words & {"manager", "management"}:
-        return "Task Manager"
-    return "Generated Application"
+    title = re.sub(r"^\s*(?:please\s+)?", "", prompt.strip(), flags=re.IGNORECASE)
+    title = re.sub(
+        r"^(?:(?:i|we)\s+(?:want|need|would like)\s+to\s+)?"
+        r"(?:help me\s+)?(?:build|create|make|develop|design|generate|implement|write)\b",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
+    title = re.sub(r"^\s*(?:me\s+)?(?:a|an|the)\s+", "", title, flags=re.IGNORECASE)
+    title = re.split(
+        r"\b(?:with|that|which|including|so that|where|using|for)\b",
+        title,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    words = re.findall(r"[a-zA-Z0-9]+", title)
+    if not words:
+        return "Generated Application"
+    project_name = " ".join(words[:5]).title()
+    for acronym in ("Api", "Crud", "Jwt", "Ai", "Url", "Ui", "Ux"):
+        project_name = re.sub(rf"\b{acronym}\b", acronym.upper(), project_name)
+    return project_name
 
 
 def _read_model_files(content: Any) -> dict[str, str]:
@@ -48,7 +60,10 @@ def validate_generated_files(files: dict[str, str]) -> dict[str, str]:
         path = PurePosixPath(file_path)
         if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
             raise ValueError(f"Unsafe generated file path: {file_path}")
-        if path.parts[0].startswith(".") or path.suffix.lower() in {".pem", ".key"}:
+        if (
+            (path.parts[0].startswith(".") and path.as_posix() != ".gitignore")
+            or path.suffix.lower() in {".pem", ".key"}
+        ):
             raise ValueError(f"Disallowed generated file path: {file_path}")
         if len(content.encode("utf-8")) > 100_000:
             raise ValueError(f"Generated file is too large: {file_path}")
@@ -71,36 +86,36 @@ Generated application
 
 ## Run locally
 
-Backend, from the project root:
+Run these commands from the generated project root. Create and activate a virtual environment, then install the backend dependencies:
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -r backend/requirements.txt
-uvicorn main:app --app-dir backend --reload --port 8000
+python -m pip install -r backend/requirements.txt
+uvicorn main:app --app-dir backend --reload --port 8001
 ```
 
-In another terminal:
+In another terminal, from the project root:
 
 ```bash
-cd frontend
-npm install
-npm run dev
+npm --prefix frontend install
+npm --prefix frontend run dev
 ```
 
-Open the URL printed by Vite. The frontend proxies `/api` requests to the FastAPI server.
+Open <http://localhost:5174>. The frontend proxies `/api` requests to FastAPI on port 8001.
 
 ## Tests
 
 ```bash
-python -m pip install pytest httpx fastapi
-cd backend && python -m pytest -q
+python -m pytest -q backend
 ```
 """
 
 
 def _load_template_files(kind: str, project_name: str, prompt: str) -> dict[str, str]:
     template_dir = TEMPLATE_ROOT / kind
+    project_slug = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-")
+    project_slug = project_slug or "generated-application"
     files = {}
     for path in template_dir.rglob("*"):
         if not path.is_file():
@@ -108,6 +123,7 @@ def _load_template_files(kind: str, project_name: str, prompt: str) -> dict[str,
         relative = path.relative_to(template_dir).as_posix()
         content = path.read_text(encoding="utf-8")
         content = content.replace("{{PROJECT_NAME_JSON}}", json.dumps(project_name))
+        content = content.replace("{{PROJECT_NAME_SLUG}}", project_slug)
         content = content.replace("{{USER_REQUEST_JSON}}", json.dumps(prompt))
         content = content.replace("{{PROJECT_NAME}}", project_name)
         files[relative] = content

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from langgraph.graph import END, StateGraph
@@ -128,6 +129,35 @@ def update(state: dict[str, Any], agent: str, status: str, title: str, detail: s
     }
 
 
+def _generation_mode_fields(
+    state: ProjectState,
+    model,
+    fallback_reason: str | None = None,
+) -> dict[str, Any]:
+    if fallback_reason:
+        llm_status = "template_no_key" if model is None else "llm_failed_fallback"
+        message = fallback_reason
+    elif model is None:
+        llm_status = "template_no_key"
+        message = "No API key configured for the selected provider; local templates are in use."
+    else:
+        llm_status = "llm"
+        message = None
+
+    previous_status = state.get("llm_status")
+    if previous_status == "llm_failed_fallback" and llm_status == "llm":
+        llm_status = previous_status
+    elif previous_status == "llm_failed_fallback" and llm_status == "template_no_key":
+        llm_status = previous_status
+    existing_errors = state.get("errors", [])
+    additions = [message] if message and message not in existing_errors else []
+    return {
+        "generation_mode": "llm" if llm_status == "llm" else "template",
+        "llm_status": llm_status,
+        **({"errors": additions} if additions else {}),
+    }
+
+
 def requirements_node(state: ProjectState):
     prompt = state["user_request"]
     model = get_chat_model()
@@ -142,7 +172,7 @@ def requirements_node(state: ProjectState):
         acceptance_criteria=["Application builds", "Core tests pass"],
         clarifications=[],
     )
-    errors = []
+    fallback_reason = None
     if model:
         try:
             fallback = _structured_result(
@@ -153,14 +183,14 @@ def requirements_node(state: ProjectState):
                 f"Request: {prompt}",
             )
         except Exception as exc:
-            errors.append(f"Requirements analysis failed; using local fallback: {type(exc).__name__}: {exc}")
+            fallback_reason = f"Requirements analysis failed; using local fallback: {type(exc).__name__}: {exc}"
     else:
         fallback.clarifications.append("No LLM API key configured; using local planning mode.")
 
     return {
         "requirements": fallback.model_dump(),
         "current_stage": "architecture",
-        **({"errors": errors} if errors else {}),
+        **_generation_mode_fields(state, model, fallback_reason),
         **update(state, "requirements", "complete", "Requirements analyzed", "Functional and non-functional requirements captured."),
     }
 
@@ -191,16 +221,16 @@ def architect_node(state: ProjectState):
             architecture["authentication"] = architecture["auth"]
         except Exception as exc:
             architecture = fallback
-            errors = [f"Architecture design failed; using local fallback: {type(exc).__name__}: {exc}"]
+            fallback_reason = f"Architecture design failed; using local fallback: {type(exc).__name__}: {exc}"
         else:
-            errors = []
+            fallback_reason = None
     else:
         architecture = fallback
-        errors = []
+        fallback_reason = None
     return {
         "architecture": architecture,
         "current_stage": "planning",
-        **({"errors": errors} if errors else {}),
+        **_generation_mode_fields(state, model, fallback_reason),
         **update(state, "architect", "complete", "Architecture designed", "React, FastAPI, REST and JWT architecture selected."),
     }
 
@@ -229,7 +259,7 @@ def planner_node(state: ProjectState):
         ),
     ])
     model = get_chat_model()
-    errors = []
+    fallback_reason = None
     if model:
         try:
             fallback = _structured_result(
@@ -244,7 +274,7 @@ def planner_node(state: ProjectState):
             )
             _validate_task_plan(fallback.tasks)
         except Exception as exc:
-            errors.append(f"Planning failed; using local task plan: {type(exc).__name__}: {exc}")
+            fallback_reason = f"Planning failed; using local task plan: {type(exc).__name__}: {exc}"
             fallback = TaskPlanSpec(tasks=fallback.tasks)
     ordered = _order_tasks([task.model_dump() for task in fallback.tasks])
     for task in ordered:
@@ -252,8 +282,14 @@ def planner_node(state: ProjectState):
     return {
         "task_plan": ordered,
         "current_stage": "development",
-        **({"errors": errors} if errors else {}),
-        **update(state, "planner", "complete", "Implementation plan created", "Four dependency-linked implementation tasks defined."),
+        **_generation_mode_fields(state, model, fallback_reason),
+        **update(
+            state,
+            "planner",
+            "complete",
+            "Implementation plan created",
+            f"{len(ordered)} dependency-linked implementation tasks defined.",
+        ),
     }
 
 
@@ -296,6 +332,27 @@ def _task_owns_file(task: dict[str, Any], path: str) -> bool:
     )
 
 
+def _assign_template_files(
+    tasks: list[dict[str, Any]],
+    files: dict[str, str],
+) -> dict[str, dict[str, str]]:
+    task_files = {task["id"]: {} for task in tasks}
+    remaining = dict(files)
+    for task in tasks:
+        owned = {
+            path: content for path, content in remaining.items()
+            if _task_owns_file(task, path)
+        }
+        task_files[task["id"]].update(owned)
+        for path in owned:
+            del remaining[path]
+    if ".gitignore" in remaining:
+        task_files[tasks[-1]["id"]][".gitignore"] = remaining.pop(".gitignore")
+    if remaining:
+        raise ValueError(f"No development task owns generated files: {', '.join(sorted(remaining))}")
+    return task_files
+
+
 def developer_node(state: ProjectState):
     project_id = state["project_id"]
     workspace = create_workspace(project_id)
@@ -305,36 +362,72 @@ def developer_node(state: ProjectState):
     task_files: dict[str, dict[str, str]] = {}
     task_results = []
     warning = None
+    fallback_reason = None
+    template_used = model is None
 
     if model is None:
-        files, generation_mode, warning = generate_project_files(
+        files, template_name, warning = generate_project_files(
             state["user_request"], project_name, model=None
         )
-        remaining = dict(files)
-        for task in tasks:
-            owned = {
-                path: content for path, content in remaining.items()
-                if _task_owns_file(task, path)
-            }
-            task_files[task["id"]] = owned
-            for path in owned:
-                del remaining[path]
-        if remaining:
-            raise ValueError(f"No development task owns generated files: {', '.join(sorted(remaining))}")
+        generation_mode = template_name
+        task_files = _assign_template_files(tasks, files)
     else:
         generation_mode = "llm_tasks"
         for task in tasks:
             if task["status"] == "blocked":
                 task["status"] = "ready"
             task["status"] = "in_progress"
-            generated = generate_task_files(
-                model,
-                task,
-                state["user_request"],
-                state.get("requirements", {}),
-                state.get("architecture", {}),
-                {path: content for files in task_files.values() for path, content in files.items()},
-            )
+            try:
+                generated = generate_task_files(
+                    model,
+                    task,
+                    state["user_request"],
+                    state.get("requirements", {}),
+                    state.get("architecture", {}),
+                    {path: content for files in task_files.values() for path, content in files.items()},
+                )
+            except Exception as exc:
+                fallback_reason = (
+                    f"Developer task {task['id']} failed: {type(exc).__name__}: {exc}"
+                )
+                task["status"] = "failed"
+                failed_result = {
+                    "task_id": task["id"],
+                    "files": [],
+                    "generation_mode": "llm_tasks",
+                    "status": "failed_fallback",
+                    "error": fallback_reason,
+                }
+                task_results.append(failed_result)
+                if os.getenv("ALLOW_TEMPLATE_FALLBACK", "true").lower() != "true":
+                    failed_result["status"] = "failed"
+                    mode_fields = _generation_mode_fields(state, model, fallback_reason)
+                    mode_fields["generation_mode"] = "llm"
+                    return {
+                        "task_plan": tasks,
+                        "developer_results": [
+                            {**result, "workspace": str(workspace)}
+                            for result in task_results
+                        ],
+                        "current_stage": "failed",
+                        **mode_fields,
+                        **update(
+                            state,
+                            "developer",
+                            "failed",
+                            "Application generation failed",
+                            fallback_reason + " Template fallback is disabled.",
+                        ),
+                    }
+
+                template_used = True
+                warning = fallback_reason
+                files, template_name, _ = generate_project_files(
+                    state["user_request"], project_name, model=None
+                )
+                generation_mode = template_name
+                task_files = _assign_template_files(tasks, files)
+                break
             task_files[task["id"]] = generated
             task["status"] = "complete"
             task_results.append({
@@ -359,12 +452,12 @@ def developer_node(state: ProjectState):
         ]
         written_files.extend(written)
         task["status"] = "complete"
-        if model is None:
+        if template_used:
             task_results.append({
                 "task_id": task["id"],
                 "files": written,
                 "generation_mode": generation_mode,
-                "warning": warning,
+                **({"warning": warning} if warning else {}),
                 "status": "complete",
             })
     detail = f"Completed {len(task_results)} planned development tasks and generated {len(written_files)} files using {generation_mode}."
@@ -377,8 +470,17 @@ def developer_node(state: ProjectState):
             for result in task_results
         ],
         "current_stage": "testing",
+        **_generation_mode_fields(state, model, fallback_reason),
         **update(state, "developer", "complete", "Application generated", detail),
     }
+
+
+def route_developer(state: ProjectState):
+    failed = any(
+        result.get("status") == "failed"
+        for result in state.get("developer_results", [])
+    )
+    return "quality_gate" if failed else "tester"
 
 
 def tester_node(state: ProjectState):
@@ -395,6 +497,10 @@ def tester_node(state: ProjectState):
 
 def debugger_node(state: ProjectState):
     count = state.get("retry_count", 0) + 1
+    applied_count = sum(
+        result.get("status") == "patched"
+        for result in state.get("debug_results", [])
+    )
     test_output = state.get("test_results", {}).get("output", "No test output was recorded.")
     review_issues = state.get("review_results", {}).get("issues", [])
     review_failed = state.get("test_results", {}).get("passed", False)
@@ -404,6 +510,7 @@ def debugger_node(state: ProjectState):
     if model is None:
         return {
             "retry_count": count,
+            "debug_attempts_applied": applied_count,
             "debug_results": [{
                 "attempt": count,
                 "status": "skipped_no_model",
@@ -498,6 +605,7 @@ def debugger_node(state: ProjectState):
         current_stage = "testing" if count < max_debug_retries() else "quality_gate"
         return {
             "retry_count": count,
+            "debug_attempts_applied": applied_count,
             "debug_results": [result],
             "errors": [detail],
             "current_stage": current_stage,
@@ -505,10 +613,77 @@ def debugger_node(state: ProjectState):
         }
     return {
         "retry_count": count,
+        "debug_attempts_applied": applied_count + (result["status"] == "patched"),
         "debug_results": [result],
         "current_stage": current_stage,
         **update(state, "debugger", "complete" if written else "failed", "Debugging attempt finished", detail),
     }
+
+
+def _review_path(raw_path: str, workspace: Path) -> str | None:
+    path = Path(raw_path)
+    if not path.is_absolute():
+        path = workspace / path
+    try:
+        relative = path.resolve().relative_to(workspace.resolve()).as_posix()
+    except ValueError:
+        return None
+    return relative if relative.startswith("backend/") else None
+
+
+def _compileall_paths(output: str, workspace: Path) -> list[str]:
+    import re
+
+    candidates = re.findall(r"(?:Error compiling|File) ['\"]([^'\"]+\.py)", output)
+    return list(dict.fromkeys(
+        path for candidate in candidates
+        if (path := _review_path(candidate, workspace)) is not None
+    ))
+
+
+def _ruff_issues(output: str, workspace: Path) -> list[dict[str, str]]:
+    try:
+        findings = json.loads(output)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    issues = []
+    for finding in findings if isinstance(findings, list) else []:
+        file_path = _review_path(str(finding.get("filename", "")), workspace)
+        if not file_path:
+            continue
+        code = str(finding.get("code") or "")
+        severity = "medium" if code.startswith("F") else "low"
+        location = finding.get("location") or {}
+        issues.append({
+            "file": file_path,
+            "severity": severity,
+            "issue": f"{code} at line {location.get('row', '?')}: {finding.get('message', 'Ruff finding')}",
+        })
+    return issues
+
+
+def _bandit_issues(output: str, workspace: Path) -> list[dict[str, str]]:
+    try:
+        findings = json.loads(output).get("results", [])
+    except (AttributeError, TypeError, json.JSONDecodeError):
+        return []
+    issues = []
+    for finding in findings:
+        file_path = _review_path(str(finding.get("filename", "")), workspace)
+        if not file_path:
+            continue
+        bandit_severity = str(finding.get("issue_severity", "LOW")).upper()
+        severity = {
+            "HIGH": "high",
+            "MEDIUM": "medium",
+            "LOW": "low",
+        }.get(bandit_severity, "low")
+        issues.append({
+            "file": file_path,
+            "severity": severity,
+            "issue": f"{finding.get('test_id', 'Bandit')}: {finding.get('issue_text', 'Bandit finding')}",
+        })
+    return issues
 
 
 def reviewer_node(state: ProjectState):
@@ -541,35 +716,47 @@ def reviewer_node(state: ProjectState):
         timeout=30,
     )
     if compile_result.returncode:
-        issues.append({
-            "file": "backend",
+        output = compile_result.stdout + compile_result.stderr
+        files = _compileall_paths(output, workspace) or ["backend"]
+        issues.extend({
+            "file": file_path,
             "severity": "high",
-            "issue": (compile_result.stdout + compile_result.stderr)[-2000:],
-        })
+            "issue": output[-2000:],
+        } for file_path in files)
 
     static_output = []
     ruff = shutil.which("ruff")
     if ruff:
         result = subprocess.run(
-            [ruff, "check", str(backend)],
+            [ruff, "check", "--output-format", "json", str(backend)],
             capture_output=True,
             text=True,
             timeout=30,
         )
         static_output.append(result.stdout + result.stderr)
         if result.returncode:
-            issues.append({"file": "backend", "severity": "medium", "issue": static_output[-1][-2000:]})
+            ruff_issues = _ruff_issues(result.stdout, workspace)
+            issues.extend(ruff_issues or [{
+                "file": "backend",
+                "severity": "low",
+                "issue": static_output[-1][-2000:],
+            }])
     bandit = shutil.which("bandit")
     if bandit:
         result = subprocess.run(
-            [bandit, "-r", str(backend), "-f", "json"],
+            [bandit, "-r", str(backend), "-x", "**/test_*.py", "-f", "json"],
             capture_output=True,
             text=True,
             timeout=30,
         )
         static_output.append(result.stdout + result.stderr)
         if result.returncode:
-            issues.append({"file": "backend", "severity": "high", "issue": static_output[-1][-2000:]})
+            bandit_issues = _bandit_issues(result.stdout, workspace)
+            issues.extend(bandit_issues or [{
+                "file": "backend",
+                "severity": "low",
+                "issue": static_output[-1][-2000:],
+            }])
 
     model = get_chat_model()
     errors = []
@@ -589,10 +776,7 @@ def reviewer_node(state: ProjectState):
             errors.append(f"LLM code review failed: {type(exc).__name__}: {exc}")
 
     high_severity = any(issue["severity"] in {"critical", "high"} for issue in issues)
-    static_passed = compile_result.returncode == 0 and not any(
-        issue["severity"] == "high" and issue["file"] == "backend"
-        for issue in issues
-    )
+    static_passed = compile_result.returncode == 0
     approved = static_passed and not high_severity and not errors
     review = {
         "approved": approved,
@@ -675,6 +859,9 @@ def quality_gate_node(state: ProjectState):
         reasons.append("Code review was not approved.")
     if missing:
         reasons.append(f"Required files are missing: {', '.join(sorted(missing))}.")
+    generation_errors = state.get("errors", [])
+    if generation_errors:
+        reasons.append(f"Generation reported errors: {'; '.join(generation_errors)}")
     gate = {
         "approved": tests_passed and review_approved and files_present and approval_status == "approved",
         "tests": tests_passed,
@@ -745,7 +932,11 @@ def build_graph(checkpointer=None):
         route_approval,
         {"developer": "developer", "quality_gate": "quality_gate"},
     )
-    graph.add_edge("developer", "tester")
+    graph.add_conditional_edges(
+        "developer",
+        route_developer,
+        {"tester": "tester", "quality_gate": "quality_gate"},
+    )
     graph.add_conditional_edges("tester", route_tests, {"reviewer": "reviewer", "debugger": "debugger"})
     graph.add_conditional_edges("debugger", route_debug, {"tester": "tester", "quality_gate": "quality_gate"})
     graph.add_conditional_edges(

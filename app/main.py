@@ -1,7 +1,9 @@
 import atexit
 import asyncio
 import json
+import logging
 import os
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -13,12 +15,22 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from app.graph import build_graph
+from app.llm import llm_configured
 from app.models import ApprovalRequest, CreateProjectRequest
 from app import store
 from app.workspace import make_archive
 
 
 store.initialize_store()
+logger = logging.getLogger(__name__)
+store.fail_interrupted_projects()
+_llm_config = llm_configured()
+if not _llm_config["configured"]:
+    logger.warning(
+        "No API key configured for %s (%s); Forge will use local template mode.",
+        _llm_config["provider"],
+        _llm_config["model"],
+    )
 _checkpointer_context = SqliteSaver.from_conn_string(str(store.database_path()))
 checkpointer = _checkpointer_context.__enter__()
 checkpointer.setup()
@@ -96,14 +108,24 @@ def _run_project(project_id: str, initial: dict[str, Any] | Command) -> None:
     except Exception as exc:
         state["current_stage"] = "failed"
         state.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
-        store.save_project(project_id, state, "failed")
-        store.add_event(project_id, {
-            "agent": "supervisor",
-            "status": "failed",
-            "title": "Project run failed",
-            "detail": f"{type(exc).__name__}: {exc}",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+        try:
+            store.set_status(project_id, "failed")
+        except sqlite3.Error:
+            logger.exception("Failed to persist failure status for project %s", project_id)
+        try:
+            store.save_project(project_id, state, "failed")
+        except (sqlite3.Error, TypeError, ValueError, OSError):
+            logger.exception("Failed to persist failure details for project %s", project_id)
+        try:
+            store.add_event(project_id, {
+                "agent": "supervisor",
+                "status": "failed",
+                "title": "Project run failed",
+                "detail": f"{type(exc).__name__}: {exc}",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+        except sqlite3.Error:
+            logger.exception("Failed to record failure event for project %s", project_id)
 
 
 def _project_response(record: dict[str, Any]) -> dict[str, Any]:
@@ -121,6 +143,11 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/config")
+def get_config():
+    return llm_configured()
+
+
 @app.get("/api/projects")
 def list_projects():
     return [
@@ -133,6 +160,10 @@ def list_projects():
             "status": record["status"],
             "quality_gate": record["state"].get("quality_gate", {}),
             "test_results": record["state"].get("test_results", {}),
+            "debug_attempts_applied": record["state"].get("debug_attempts_applied", 0),
+            "generation_mode": record["state"].get("generation_mode"),
+            "llm_status": record["state"].get("llm_status"),
+            "errors": record["state"].get("errors", []),
         }
         for record in store.list_projects()
     ]
@@ -154,6 +185,9 @@ def create_project(payload: CreateProjectRequest, background_tasks: BackgroundTa
         "updates": [],
         "errors": [],
         "retry_count": 0,
+        "debug_attempts_applied": 0,
+        "generation_mode": "unknown",
+        "llm_status": "unknown",
         "approval_status": "pending",
         "current_stage": "requirements",
     }

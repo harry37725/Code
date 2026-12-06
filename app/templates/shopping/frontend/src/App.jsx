@@ -69,7 +69,7 @@ export default function App() {
     <div className="store">
       <div className="announcement">A little more thoughtful. A lot more delightful. <span>Free shipping over $75</span></div>
       <header className="topbar">
-        <a className="wordmark" href="#" aria-label="Marketday home">marketday<span>.</span></a>
+        <a className="wordmark" href="#" aria-label="{{PROJECT_NAME}} home">{{PROJECT_NAME}}<span>.</span></a>
         <nav className="main-nav"><a href="#shop">Shop all</a><a href="#shop">New arrivals</a><a href="#story">Our story</a></nav>
         <div className="header-actions">
           <label className="searchbox"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find something lovely" /></label>
@@ -105,7 +105,7 @@ export default function App() {
 
         <section className="promise"><span className="kicker">A FEW LITTLE PROMISES</span><div><p>Made to be kept.</p><p>Picked with purpose.</p><p>Always a good idea.</p></div><a href="#shop">A little about us <ArrowRight size={15} /></a></section>
       </main>
-      <footer><a className="wordmark" href="#">marketday<span>.</span></a><span>Good things for everyday life.</span><span>© 2025 Marketday</span></footer>
+      <footer><a className="wordmark" href="#">{{PROJECT_NAME}}<span>.</span></a><span>Good things for everyday life.</span><span>© 2025</span></footer>
 
       {notice && <div className="toast"><Check size={16} />{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={15} /></button></div>}
       {cartOpen && <div className="backdrop" onClick={() => setCartOpen(false)}><aside className="cart-drawer" onClick={(event) => event.stopPropagation()}>

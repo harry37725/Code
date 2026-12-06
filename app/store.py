@@ -126,6 +126,21 @@ def set_status(project_id: str, status: str) -> None:
         )
 
 
+def fail_interrupted_projects() -> list[str]:
+    interrupted = []
+    for record in list_projects():
+        if record["status"] != "running":
+            continue
+        state = record["state"]
+        errors = state.setdefault("errors", [])
+        if "Interrupted by server restart" not in errors:
+            errors.append("Interrupted by server restart")
+        state["current_stage"] = "failed"
+        save_project(record["id"], state, "failed")
+        interrupted.append(record["id"])
+    return interrupted
+
+
 def add_event(project_id: str, payload: dict[str, Any]) -> int:
     created_at = payload.get("timestamp") or datetime.now(timezone.utc).isoformat()
     with _connect() as connection:

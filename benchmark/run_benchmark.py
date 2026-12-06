@@ -1,7 +1,9 @@
 import argparse
 import json
 import os
+import shutil
 import site
+import subprocess
 import tempfile
 import sys
 import time
@@ -20,7 +22,7 @@ for package_path in site.getsitepackages():
 from app import workspace
 from app.generator import generate_project_files, infer_project_name, validate_generated_files
 from app.graph import build_graph
-from app.llm import get_chat_model
+from app.llm import get_chat_model, llm_configured
 from app.sandbox import run_tests
 from app.workspace import write_project_file
 from langchain_core.callbacks import BaseCallbackHandler
@@ -67,6 +69,22 @@ def load_tasks() -> list[dict[str, str]]:
     return json.loads((ROOT / "tasks.json").read_text(encoding="utf-8"))
 
 
+def docker_available() -> bool:
+    docker = shutil.which("docker")
+    if docker is None:
+        return False
+    try:
+        result = subprocess.run(
+            [docker, "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 def run_multi_agent(task: dict[str, str], workspace_root: Path) -> dict[str, Any]:
     project_id = f"bench-{task['id']}-{uuid4().hex[:8]}"
     collector = UsageCollector()
@@ -75,6 +93,7 @@ def run_multi_agent(task: dict[str, str], workspace_root: Path) -> dict[str, Any
         "user_request": task["prompt"],
         "developer_results": [],
         "debug_results": [],
+        "debug_attempts_applied": 0,
         "updates": [],
         "errors": [],
         "retry_count": 0,
@@ -90,10 +109,14 @@ def run_multi_agent(task: dict[str, str], workspace_root: Path) -> dict[str, Any
         "difficulty": task["difficulty"],
         "completed": bool(gate.get("approved")),
         "tests_passed": bool(result.get("test_results", {}).get("passed")),
-        "debug_iterations": result.get("retry_count", 0),
+        "debug_iterations": result.get("debug_attempts_applied", sum(
+            item.get("status") == "patched" for item in result.get("debug_results", [])
+        )),
         "wall_time_s": round(elapsed, 3),
         **collector.values(),
         "test_runner": result.get("test_results", {}).get("runner"),
+        "generation_mode": result.get("generation_mode", "unknown"),
+        "llm_status": result.get("llm_status", "unknown"),
         "failure_reasons": gate.get("reasons", []),
     }
 
@@ -130,23 +153,55 @@ def run_baseline(task: dict[str, str], workspace_root: Path) -> dict[str, Any]:
 
 
 def _render_markdown(results: dict[str, Any]) -> str:
+    approaches = []
+    for approach in ("multi_agent", "baseline"):
+        entries = results.get(approach)
+        if entries is not None:
+            approaches.append((approach, entries))
+
+    def average(entries: list[dict[str, Any]], field: str) -> str:
+        values = [
+            entry[field] for entry in entries
+            if isinstance(entry.get(field), (int, float))
+            and not isinstance(entry[field], bool)
+        ]
+        return f"{sum(values) / len(values):.2f}" if values else "n/a"
+
     lines = [
         "# Forge benchmark results",
         "",
         f"Generated: {results['generated_at']}",
         "",
-        "| Approach | Task | Completed | Tests passed | Debug iterations | Wall time (s) | Input tokens | Output tokens | Cost |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        f"- LLM configured: `{results['llm_configured']}`",
+        f"- Provider/model: `{results['provider']} {results['model']}`",
+        f"- Docker available: `{results['docker_available']}`",
+        "",
+        "| Approach | Completed | Tests passed | Avg debug patches | Avg wall time (s) | Avg input tokens | Avg output tokens |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for approach in ("multi_agent", "baseline"):
-        entries = results.get(approach)
-        if entries is None:
-            continue
+    for approach, entries in approaches:
+        total = len(entries)
+        completed = sum(bool(entry.get("completed")) for entry in entries)
+        tests_passed = sum(bool(entry.get("tests_passed")) for entry in entries)
+        lines.append(
+            f"| {approach.replace('_', ' ')} | {completed}/{total} | {tests_passed}/{total} "
+            f"| {average(entries, 'debug_iterations')} | {average(entries, 'wall_time_s')} "
+            f"| {average(entries, 'input_tokens')} | {average(entries, 'output_tokens')} |"
+        )
+    lines.extend([
+        "",
+        "| Approach | Task | Mode | Completed | Tests passed | Debug patches | Wall time (s) | Input tokens | Output tokens | Cost |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    for approach, entries in approaches:
         for entry in entries:
+            mode = entry.get("generation_mode", "unknown")
+            template = mode not in {"llm", "llm_tasks"}
             lines.append(
-                "| {approach} | {task} | {completed} | {tests} | {debug} | {time} | {input} | {output} | {cost} |".format(
-                    approach=approach.replace("_", " "),
+                "| {approach} | {task} | {mode} | {completed} | {tests} | {debug} | {time} | {input} | {output} | {cost} |".format(
+                    approach=approach.replace("_", " ") + (" (template)" if template else ""),
                     task=entry["task_id"],
+                    mode=mode,
                     completed=entry["completed"],
                     tests=entry["tests_passed"],
                     debug=entry["debug_iterations"],
@@ -168,15 +223,37 @@ def main() -> None:
         action="store_true",
         help="Also run a single-call code-generation baseline for every prompt.",
     )
+    llm_requirement = parser.add_mutually_exclusive_group()
+    llm_requirement.add_argument(
+        "--require-llm",
+        action="store_true",
+        help="Exit before running if no model is configured.",
+    )
+    llm_requirement.add_argument(
+        "--allow-template",
+        action="store_true",
+        help="Allow local-template runs, including with --baseline (for harness testing).",
+    )
     parser.add_argument("--output-dir", type=Path, default=ROOT)
     args = parser.parse_args()
+
+    model = get_chat_model()
+    if (args.require_llm or (args.baseline and not args.allow_template)) and model is None:
+        parser.error(
+            "No LLM is configured. Set an API key for the selected provider, or pass "
+            "--allow-template to run the benchmark in template mode."
+        )
 
     os.environ["AUTO_APPROVE"] = "true"
     tasks = load_tasks()
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    configuration = llm_configured()
     results: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "llm_configured": get_chat_model() is not None,
+        "llm_configured": model is not None,
+        "provider": configuration["provider"],
+        "model": configuration["model"],
+        "docker_available": docker_available(),
         "multi_agent": [],
         "baseline": [] if args.baseline else None,
     }

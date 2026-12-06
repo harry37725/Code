@@ -11,3 +11,4 @@ projects/*.zip
 .pytest_cache/
 app/*.sqlite3
 *.egg-info/
+.env.example

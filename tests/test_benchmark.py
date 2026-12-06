@@ -1,7 +1,17 @@
 from types import SimpleNamespace
 import json
+import sys
 
-from benchmark.run_benchmark import UsageCollector, load_tasks, run_baseline
+import pytest
+
+from benchmark.run_benchmark import (
+    UsageCollector,
+    _render_markdown,
+    docker_available,
+    load_tasks,
+    main,
+    run_baseline,
+)
 from app.generator import _load_template_files, _readme
 
 
@@ -62,3 +72,69 @@ def test_single_call_baseline_uses_one_model_call_and_shared_test_runner(monkeyp
     assert model.calls == 1
     assert result["completed"] is True
     assert result["test_runner"] == "docker"
+
+
+def test_baseline_requires_llm_unless_template_mode_is_explicit(monkeypatch, tmp_path, capsys):
+    import benchmark.run_benchmark as benchmark
+
+    monkeypatch.setattr(benchmark, "get_chat_model", lambda: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["run_benchmark", "--baseline", "--output-dir", str(tmp_path)],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+
+    assert exc_info.value.code == 2
+    assert "No LLM is configured" in capsys.readouterr().err
+    assert not (tmp_path / "results.json").exists()
+
+
+def test_benchmark_summary_reports_approach_counts_averages_and_template_labels():
+    markdown = _render_markdown({
+        "generated_at": "test timestamp",
+        "llm_configured": False,
+        "provider": "OpenAI",
+        "model": "gpt-test",
+        "docker_available": False,
+        "multi_agent": [
+            {
+                "task_id": "one",
+                "completed": True,
+                "tests_passed": True,
+                "debug_iterations": 1,
+                "wall_time_s": 1.0,
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "cost": None,
+                "generation_mode": "template",
+            },
+            {
+                "task_id": "two",
+                "completed": False,
+                "tests_passed": False,
+                "debug_iterations": 0,
+                "wall_time_s": 3.0,
+                "input_tokens": None,
+                "output_tokens": None,
+                "cost": None,
+                "generation_mode": "template",
+            },
+        ],
+        "baseline": None,
+    })
+
+    assert "LLM configured: `False`" in markdown
+    assert "Docker available: `False`" in markdown
+    assert "| multi agent | 1/2 | 1/2 | 0.50 | 2.00 | 10.00 | 5.00 |" in markdown
+    assert "multi agent (template)" in markdown
+
+
+def test_docker_availability_metadata_is_false_without_docker(monkeypatch):
+    import benchmark.run_benchmark as benchmark
+
+    monkeypatch.setattr(benchmark.shutil, "which", lambda _name: None)
+
+    assert docker_available() is False

@@ -4,9 +4,11 @@ from types import SimpleNamespace
 from app import sandbox
 
 
-def test_docker_commands_install_with_network_then_test_without_it(tmp_path):
+def test_docker_commands_install_with_network_then_test_without_it(monkeypatch, tmp_path):
     dependencies = tmp_path / "dependencies"
     dependencies.mkdir()
+    monkeypatch.setattr(sandbox.os, "getuid", lambda: 1234)
+    monkeypatch.setattr(sandbox.os, "getgid", lambda: 5678)
     install = sandbox.docker_install_command(tmp_path, dependencies)
     tests = sandbox.docker_test_command(tmp_path, dependencies)
 
@@ -22,6 +24,8 @@ def test_docker_commands_install_with_network_then_test_without_it(tmp_path):
     assert install[-2:] == ["-r", "requirements.txt"]
     assert tests[-2:] == ["pytest", "-q"]
     assert "readonly" in tests[tests.index("--mount", tests.index("--mount") + 1) + 1]
+    assert install[install.index("--user") + 1] == "1234:5678"
+    assert tests[tests.index("--user") + 1] == "1234:5678"
 
 
 def test_run_tests_installs_then_runs_with_network_disabled(monkeypatch, tmp_path):
@@ -62,6 +66,35 @@ def test_failed_dependency_install_prevents_test_execution(monkeypatch, tmp_path
     assert result["passed"] is False
     assert "dependency installation failed" in result["output"].lower()
     assert len(calls) == 2
+
+
+def test_temporary_dependency_cleanup_falls_back_to_ignore_errors(monkeypatch, tmp_path):
+    class TemporaryDirectory:
+        name = str(tmp_path / ".forge-test-deps-test")
+
+        def cleanup(self):
+            raise PermissionError("cleanup blocked")
+
+    calls = []
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(
+        sandbox,
+        "tempfile",
+        SimpleNamespace(TemporaryDirectory=lambda **_kwargs: TemporaryDirectory()),
+    )
+    monkeypatch.setattr(sandbox.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(
+        returncode=0, stdout="ok", stderr=""
+    ))
+    monkeypatch.setattr(
+        sandbox.shutil,
+        "rmtree",
+        lambda path, ignore_errors: calls.append((path, ignore_errors)),
+    )
+
+    result = sandbox.run_tests(tmp_path)
+
+    assert result["passed"] is True
+    assert calls == [(TemporaryDirectory.name, True)]
 
 
 def test_host_execution_is_disabled_unless_explicitly_enabled(monkeypatch, tmp_path):

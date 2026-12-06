@@ -1,6 +1,5 @@
 from pathlib import Path
-import shutil
-import tempfile
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,5 +37,25 @@ def make_archive(project_id: str) -> Path:
     archive = WORKSPACE_ROOT / f"{project_id}.zip"
     if archive.exists():
         archive.unlink()
-    shutil.make_archive(str(archive.with_suffix("")), "zip", workspace)
+    excluded_directories = {
+        "node_modules",
+        "dist",
+        "__pycache__",
+        ".venv",
+        ".pytest_cache",
+    }
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        for path in workspace.rglob("*"):
+            relative = path.relative_to(workspace)
+            if path.is_symlink():
+                continue
+            if any(
+                part in excluded_directories
+                or part.startswith(".forge-test-deps-")
+                for part in relative.parts
+            ):
+                continue
+            if path.name == ".DS_Store" or not path.is_file():
+                continue
+            output.write(path, relative.as_posix())
     return archive

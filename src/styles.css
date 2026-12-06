@@ -29,6 +29,10 @@ header { height: 64px; display: flex; align-items: start; justify-content: space
 h1 { margin: 7px 0 0; font-family: Georgia, serif; font-size: 32px; font-weight: 500; letter-spacing: -.02em; }
 .status { display: flex; align-items: center; gap: 8px; color: #91a79d; font-size: 12px; }
 .status span { width: 7px; height: 7px; border-radius: 50%; background: #55d795; box-shadow: 0 0 12px #55d795; }
+.header-status { display: flex; align-items: center; gap: 14px; }
+.mode-badge { border: 1px solid #335443; border-radius: 999px; padding: 6px 10px; font-size: 10px; white-space: nowrap; }
+.mode-badge.llm { color: #a7ecc5; background: #10291d; }
+.mode-badge.template { color: #f0d091; background: #302713; border-color: #65512b; }
 .composer { margin-top: 28px; border: 1px solid #244437; border-radius: 10px; background: rgba(12, 29, 23, .78); box-shadow: 0 18px 50px rgba(0,0,0,.16); }
 textarea { width: 100%; height: 128px; resize: none; border: 0; outline: 0; padding: 20px 22px; color: #deebe5; background: transparent; }
 textarea::placeholder { color: #60766d; }
@@ -69,6 +73,7 @@ textarea::placeholder { color: #60766d; }
 .project-item:hover, .activity-item:hover { background: rgba(24, 57, 44, .35); }
 .project-icon { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid #294538; border-radius: 7px; color: #86ad9a; }
 .project-copy, .activity-copy { min-width: 0; display: grid; gap: 5px; }
+.mode-warning { grid-column: 2 / -1; color: #f0c879; font-size: 10px; text-align: left; }
 .project-copy strong, .activity-copy strong { font-size: 12px; }
 .project-copy small, .activity-copy small { overflow: hidden; color: #71877d; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .project-stage, .activity-agent { color: #80b89d; font-size: 10px; text-transform: capitalize; }
