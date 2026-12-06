@@ -15,6 +15,7 @@ const agents = [
 
 function App() {
   const [prompt, setPrompt] = useState("");
+  const [approvalFeedback, setApprovalFeedback] = useState("");
   const [project, setProject] = useState(null);
   const [activeView, setActiveView] = useState("workspace");
   const [projects, setProjects] = useState([]);
@@ -126,10 +127,11 @@ function App() {
       const response = await fetch(`/api/projects/${project.project_id}/${decision}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ feedback: decision === "reject" ? "Please revise the plan." : "" }),
+        body: JSON.stringify({ feedback: decision === "reject" ? approvalFeedback : "" }),
       });
       if (!response.ok) throw new Error(await response.text());
       setProject((current) => ({ ...current, status: "running", approval_status: "pending" }));
+      setApprovalFeedback("");
     } catch (err) {
       setError(err.message);
     }
@@ -226,7 +228,7 @@ function App() {
                 <div><span>Tests</span><strong>{project.test_results?.passed ? "Passing" : "Failed"}</strong></div>
                 {project.status === "awaiting_approval" && <div className="approval-actions">
                   <span>Approve implementation plan?</span>
-                  <span><button onClick={() => submitDecision("approve")}>Approve</button><button onClick={() => submitDecision("reject")}>Reject</button></span>
+                  <span><input value={approvalFeedback} onChange={(event) => setApprovalFeedback(event.target.value)} placeholder="Feedback (optional)" aria-label="Approval feedback" /><button onClick={() => submitDecision("approve")}>Approve</button><button onClick={() => submitDecision("reject")}>Reject</button></span>
                 </div>}
               </div>
             ) : (

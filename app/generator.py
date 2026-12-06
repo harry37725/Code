@@ -154,13 +154,18 @@ def generate_task_files(
     return files
 
 
-def generate_project_files(prompt: str, project_name: str, model=None) -> tuple[dict[str, str], str, str | None]:
+def generate_project_files(
+    prompt: str,
+    project_name: str,
+    model=None,
+    callbacks=None,
+) -> tuple[dict[str, str], str, str | None]:
     if not project_name or project_name == "Generated Application":
         project_name = infer_project_name(prompt)
     warning = None
     if model is not None:
         try:
-            response = model.invoke(
+            code_prompt = (
                 "You are a senior full-stack engineer. Build a complete, runnable React + Vite frontend "
                 "and FastAPI backend for the user's app. Implement real app-specific behavior, not a "
                 "placeholder or README-only scaffold. Include API, responsive polished UI, README, "
@@ -172,6 +177,11 @@ def generate_project_files(prompt: str, project_name: str, model=None) -> tuple[
                 "secrets, environment files, shell scripts, or deployment steps that execute arbitrary code. "
                 "Keep each file under 100 KB and the project to at most 40 files. "
                 f"Project name: {project_name}\\nUser request: {prompt}"
+            )
+            response = (
+                model.invoke(code_prompt, config={"callbacks": callbacks})
+                if callbacks
+                else model.invoke(code_prompt)
             )
             generated = validate_generated_files(_read_model_files(response.content))
             return generated, "llm", None

@@ -1,0 +1,338 @@
+{
+  "generated_at": "2026-12-06T08:04:01.703580+00:00",
+  "llm_configured": false,
+  "multi_agent": [
+    {
+      "task_id": "calculator-api",
+      "difficulty": "1 - starter",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.013,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "todo-crud",
+      "difficulty": "2 - starter",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.009,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "notes-search",
+      "difficulty": "3 - basic",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.01,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "shopping-cart",
+      "difficulty": "4 - basic",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.01,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "recipe-planner",
+      "difficulty": "5 - intermediate",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.009,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "photo-gallery",
+      "difficulty": "6 - intermediate",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.009,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "team-projects",
+      "difficulty": "7 - intermediate",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.009,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "auth-roles",
+      "difficulty": "8 - advanced",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.009,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "ambiguous-sharing",
+      "difficulty": "9 - advanced",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.01,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    },
+    {
+      "task_id": "store-orders",
+      "difficulty": "10 - advanced",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 1,
+      "wall_time_s": 0.01,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Generated tests did not pass.",
+        "Code review was not approved."
+      ]
+    }
+  ],
+  "baseline": [
+    {
+      "task_id": "calculator-api",
+      "difficulty": "1 - starter",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "todo-crud",
+      "difficulty": "2 - starter",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "notes-search",
+      "difficulty": "3 - basic",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "shopping-cart",
+      "difficulty": "4 - basic",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "shopping_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "recipe-planner",
+      "difficulty": "5 - intermediate",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "photo-gallery",
+      "difficulty": "6 - intermediate",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "team-projects",
+      "difficulty": "7 - intermediate",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "auth-roles",
+      "difficulty": "8 - advanced",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "ambiguous-sharing",
+      "difficulty": "9 - advanced",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "generic_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    },
+    {
+      "task_id": "store-orders",
+      "difficulty": "10 - advanced",
+      "completed": false,
+      "tests_passed": false,
+      "debug_iterations": 0,
+      "wall_time_s": 0.002,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null,
+      "generation_mode": "shopping_template",
+      "test_runner": "docker-unavailable",
+      "failure_reasons": [
+        "Docker CLI is not installed. Generated tests were not run on the host. Set ALLOW_UNSAFE_LOCAL_EXEC=true only to explicitly allow unsafe local execution."
+      ],
+      "warning": null
+    }
+  ]
+}

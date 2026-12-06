@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -9,7 +10,11 @@ IMAGE = "python:3.12-slim"
 TIMEOUT_SECONDS = 120
 
 
-def docker_install_command(workspace: Path, docker: str = "docker") -> list[str]:
+def docker_install_command(
+    workspace: Path,
+    dependencies: Path,
+    docker: str = "docker",
+) -> list[str]:
     return [
         docker,
         "run",
@@ -22,6 +27,8 @@ def docker_install_command(workspace: Path, docker: str = "docker") -> list[str]
         "1",
         "--mount",
         f"type=bind,source={workspace.resolve()},target=/app",
+        "--mount",
+        f"type=bind,source={dependencies.resolve()},target=/deps",
         "--workdir",
         "/app/backend",
         IMAGE,
@@ -30,12 +37,18 @@ def docker_install_command(workspace: Path, docker: str = "docker") -> list[str]
         "pip",
         "install",
         "--disable-pip-version-check",
+        "--target",
+        "/deps",
         "-r",
         "requirements.txt",
     ]
 
 
-def docker_test_command(workspace: Path, docker: str = "docker") -> list[str]:
+def docker_test_command(
+    workspace: Path,
+    dependencies: Path,
+    docker: str = "docker",
+) -> list[str]:
     return [
         docker,
         "run",
@@ -48,6 +61,10 @@ def docker_test_command(workspace: Path, docker: str = "docker") -> list[str]:
         "1",
         "--mount",
         f"type=bind,source={workspace.resolve()},target=/app",
+        "--mount",
+        f"type=bind,source={dependencies.resolve()},target=/deps,readonly",
+        "--env",
+        "PYTHONPATH=/deps",
         "--workdir",
         "/app/backend",
         IMAGE,
@@ -122,39 +139,41 @@ def run_tests(workspace: Path) -> dict:
             "docker-unavailable",
         )
 
-    try:
-        install = subprocess.run(
-            docker_install_command(workspace, docker),
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        output = (exc.stdout or "") + (exc.stderr or "")
-        return _result(False, -1, f"Dependency installation timed out after {TIMEOUT_SECONDS}s.\n{output}", "docker")
-    except OSError as exc:
-        return _result(False, -1, f"Unable to install generated dependencies in Docker: {exc}", "docker")
+    with tempfile.TemporaryDirectory(prefix=".forge-test-deps-", dir=workspace) as dependency_dir:
+        dependencies = Path(dependency_dir)
+        try:
+            install = subprocess.run(
+                docker_install_command(workspace, dependencies, docker),
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            output = (exc.stdout or "") + (exc.stderr or "")
+            return _result(False, -1, f"Dependency installation timed out after {TIMEOUT_SECONDS}s.\n{output}", "docker")
+        except OSError as exc:
+            return _result(False, -1, f"Unable to install generated dependencies in Docker: {exc}", "docker")
 
-    if install.returncode:
-        return _result(
-            False,
-            install.returncode,
-            f"Generated dependency installation failed.\n{install.stdout}{install.stderr}",
-            "docker",
-        )
+        if install.returncode:
+            return _result(
+                False,
+                install.returncode,
+                f"Generated dependency installation failed.\n{install.stdout}{install.stderr}",
+                "docker",
+            )
 
-    try:
-        tests = subprocess.run(
-            docker_test_command(workspace, docker),
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        output = (exc.stdout or "") + (exc.stderr or "")
-        return _result(False, -1, f"Generated tests timed out after {TIMEOUT_SECONDS}s.\n{output}", "docker")
-    except OSError as exc:
-        return _result(False, -1, f"Unable to run generated tests in Docker: {exc}", "docker")
+        try:
+            tests = subprocess.run(
+                docker_test_command(workspace, dependencies, docker),
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            output = (exc.stdout or "") + (exc.stderr or "")
+            return _result(False, -1, f"Generated tests timed out after {TIMEOUT_SECONDS}s.\n{output}", "docker")
+        except OSError as exc:
+            return _result(False, -1, f"Unable to run generated tests in Docker: {exc}", "docker")
     return _result(
         tests.returncode == 0,
         tests.returncode,

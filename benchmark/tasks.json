@@ -1,0 +1,52 @@
+[
+  {
+    "id": "calculator-api",
+    "difficulty": "1 - starter",
+    "prompt": "Build a calculator API that supports addition, subtraction, multiplication, and division with input validation."
+  },
+  {
+    "id": "todo-crud",
+    "difficulty": "2 - starter",
+    "prompt": "Build a todo application with create, list, update, completion, and delete operations."
+  },
+  {
+    "id": "notes-search",
+    "difficulty": "3 - basic",
+    "prompt": "Build a personal notes app with note creation, editing, search, tags, and a responsive interface."
+  },
+  {
+    "id": "shopping-cart",
+    "difficulty": "4 - basic",
+    "prompt": "Build a shopping app with product catalog, category filters, cart quantity controls, and checkout totals."
+  },
+  {
+    "id": "recipe-planner",
+    "difficulty": "5 - intermediate",
+    "prompt": "Build a recipe planner that stores recipes, scales ingredient quantities by servings, and creates a weekly meal plan."
+  },
+  {
+    "id": "photo-gallery",
+    "difficulty": "6 - intermediate",
+    "prompt": "Build a photo gallery with albums, captions, tags, search, and image upload validation."
+  },
+  {
+    "id": "team-projects",
+    "difficulty": "7 - intermediate",
+    "prompt": "Build a team project tracker with projects, assigned tasks, due dates, priorities, and a dashboard."
+  },
+  {
+    "id": "auth-roles",
+    "difficulty": "8 - advanced",
+    "prompt": "Build an account application with registration, login, password hashing, and owner/admin authorization for private records."
+  },
+  {
+    "id": "ambiguous-sharing",
+    "difficulty": "9 - advanced",
+    "prompt": "Build a workspace where people can keep documents private but share them with the team. Decide how sharing should work and make sure nobody can see documents they should not."
+  },
+  {
+    "id": "store-orders",
+    "difficulty": "10 - advanced",
+    "prompt": "Build a small online store with product inventory, a persistent cart, discount codes, order history, input validation, and tests for invalid and concurrent purchases."
+  }
+]

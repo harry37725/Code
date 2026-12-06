@@ -5,8 +5,10 @@ from app import sandbox
 
 
 def test_docker_commands_install_with_network_then_test_without_it(tmp_path):
-    install = sandbox.docker_install_command(tmp_path)
-    tests = sandbox.docker_test_command(tmp_path)
+    dependencies = tmp_path / "dependencies"
+    dependencies.mkdir()
+    install = sandbox.docker_install_command(tmp_path, dependencies)
+    tests = sandbox.docker_test_command(tmp_path, dependencies)
 
     assert "python:3.12-slim" in install
     assert "python:3.12-slim" in tests
@@ -16,8 +18,10 @@ def test_docker_commands_install_with_network_then_test_without_it(tmp_path):
         assert command[command.index("--memory") + 1] == "512m"
         assert command[command.index("--cpus") + 1] == "1"
         assert str(Path(tmp_path).resolve()) in command[command.index("--mount") + 1]
+        assert str(dependencies.resolve()) in command[command.index("--mount", command.index("--mount") + 1) + 1]
     assert install[-2:] == ["-r", "requirements.txt"]
     assert tests[-2:] == ["pytest", "-q"]
+    assert "readonly" in tests[tests.index("--mount", tests.index("--mount") + 1) + 1]
 
 
 def test_run_tests_installs_then_runs_with_network_disabled(monkeypatch, tmp_path):
@@ -58,3 +62,27 @@ def test_failed_dependency_install_prevents_test_execution(monkeypatch, tmp_path
     assert result["passed"] is False
     assert "dependency installation failed" in result["output"].lower()
     assert len(calls) == 2
+
+
+def test_host_execution_is_disabled_unless_explicitly_enabled(monkeypatch, tmp_path):
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _name: None)
+    monkeypatch.delenv("ALLOW_UNSAFE_LOCAL_EXEC", raising=False)
+    monkeypatch.setattr(
+        sandbox,
+        "_run_local_tests",
+        lambda _workspace: (_ for _ in ()).throw(AssertionError("host tests must not run")),
+    )
+
+    blocked = sandbox.run_tests(tmp_path)
+
+    assert blocked["passed"] is False
+    assert blocked["runner"] == "docker-unavailable"
+    assert "not run on the host" in blocked["output"]
+
+    monkeypatch.setenv("ALLOW_UNSAFE_LOCAL_EXEC", "true")
+    monkeypatch.setattr(sandbox, "_run_local_tests", lambda _workspace: {
+        "passed": True, "exit_code": 0, "output": "opted in", "runner": "unsafe-local",
+    })
+    allowed = sandbox.run_tests(tmp_path)
+    assert allowed["passed"] is True
+    assert allowed["runner"] == "unsafe-local"

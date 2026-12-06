@@ -402,9 +402,8 @@ def debugger_node(state: ProjectState):
         test_output = f"Independent review findings:\n{review_issues}"
     model = get_chat_model()
     if model is None:
-        retries = max_debug_retries()
         return {
-            "retry_count": retries,
+            "retry_count": count,
             "debug_results": [{
                 "attempt": count,
                 "status": "skipped_no_model",
@@ -714,7 +713,12 @@ def route_review(state: ProjectState):
 
 
 def route_debug(state: ProjectState):
-    if state.get("retry_count", 0) < max_debug_retries():
+    debug_results = state.get("debug_results", [])
+    if (
+        state.get("retry_count", 0) < max_debug_retries()
+        and debug_results
+        and debug_results[-1].get("status") == "patched"
+    ):
         return "tester"
     return "quality_gate"
 

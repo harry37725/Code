@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -175,10 +175,14 @@ async def project_events(
     project_id: str,
     request: Request,
     after: int = Query(default=0, ge=0),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ):
     if store.get_project(project_id) is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    cursor = after
+    try:
+        cursor = max(after, int(last_event_id or 0))
+    except ValueError:
+        cursor = after
 
     async def stream_events():
         nonlocal cursor
