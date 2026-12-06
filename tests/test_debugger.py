@@ -72,6 +72,25 @@ def test_failed_generated_tests_are_patched_and_retested(monkeypatch, tmp_path):
     monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        graph_module,
+        "run_tests",
+        lambda directory: (
+            {
+                "passed": False,
+                "exit_code": 1,
+                "output": "AssertionError: expected completed item to be true",
+                "runner": "test-double",
+            }
+            if 'item["done"] = False' in (directory / "backend/main.py").read_text()
+            else {
+                "passed": True,
+                "exit_code": 0,
+                "output": "4 passed",
+                "runner": "test-double",
+            }
+        ),
+    )
 
     files = _load_template_files("generic", "Simple List", "Build a simple list application")
     fixed = files["backend/main.py"]

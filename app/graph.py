@@ -14,6 +14,7 @@ from app.generator import (
     validate_generated_files,
 )
 from app.llm import get_chat_model
+from app.sandbox import run_tests
 from app.state import ProjectState
 from app.workspace import create_workspace, read_project_file, write_project_file
 
@@ -349,25 +350,13 @@ def developer_node(state: ProjectState):
 
 
 def tester_node(state: ProjectState):
-    import subprocess
-    import sys
     workspace = create_workspace(state["project_id"])
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
-            cwd=workspace / "backend",
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        passed = result.returncode == 0
-        test_results = {"passed": passed, "exit_code": result.returncode, "output": (result.stdout + result.stderr)[-4000:]}
-    except Exception as exc:
-        test_results = {"passed": False, "exit_code": -1, "output": str(exc)}
+    test_results = run_tests(workspace)
+    passed = test_results["passed"]
     return {
         "test_results": test_results,
-        "current_stage": "debugging" if not test_results["passed"] else "review",
-        **update(state, "tester", "complete" if test_results["passed"] else "failed",
+        "current_stage": "debugging" if not passed else "review",
+        **update(state, "tester", "complete" if passed else "failed",
                "Tests executed", test_results["output"][:500]),
     }
 

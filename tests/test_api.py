@@ -15,6 +15,15 @@ def test_create_project(monkeypatch, tmp_path):
 
     monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.setattr("app.graph.get_chat_model", lambda: None)
+    monkeypatch.setattr(
+        "app.graph.run_tests",
+        lambda _workspace: {
+            "passed": True,
+            "exit_code": 0,
+            "output": "Generated tests passed in test fixture.",
+            "runner": "test-double",
+        },
+    )
     response = client.post("/api/projects", json={
         "prompt": "Build a shopping app with a product catalog and checkout"
     })
