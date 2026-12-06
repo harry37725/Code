@@ -1,12 +1,32 @@
 from datetime import datetime, timezone
+import os
+from pathlib import PurePosixPath
 from typing import Any
 
 from langgraph.graph import END, StateGraph
+from pydantic import BaseModel, Field
 
-from app.generator import generate_project_files, infer_project_name
+from app.generator import generate_project_files, infer_project_name, validate_generated_files
 from app.llm import get_chat_model
 from app.state import ProjectState
-from app.workspace import create_workspace, write_project_file
+from app.workspace import create_workspace, read_project_file, write_project_file
+
+
+class FilePatch(BaseModel):
+    path: str
+    content: str
+    explanation: str
+
+
+class DebuggerResponse(BaseModel):
+    patches: list[FilePatch] = Field(default_factory=list)
+
+
+def max_debug_retries() -> int:
+    try:
+        return max(1, int(os.getenv("MAX_DEBUG_RETRIES", "3")))
+    except ValueError as exc:
+        raise ValueError("MAX_DEBUG_RETRIES must be a positive integer") from exc
 
 
 def update(state: dict[str, Any], agent: str, status: str, title: str, detail: str):
@@ -145,11 +165,110 @@ def tester_node(state: ProjectState):
 
 def debugger_node(state: ProjectState):
     count = state.get("retry_count", 0) + 1
+    test_output = state.get("test_results", {}).get("output", "No test output was recorded.")
+    model = get_chat_model()
+    if model is None:
+        retries = max_debug_retries()
+        return {
+            "retry_count": retries,
+            "debug_results": [{
+                "attempt": count,
+                "status": "skipped_no_model",
+                "files_changed": [],
+                "explanation": "No LLM is configured; no files were patched and tests will not be rerun.",
+            }],
+            "current_stage": "quality_gate",
+            **update(
+                state,
+                "debugger",
+                "skipped",
+                "Debugging skipped",
+                "No LLM is configured. No code was changed; the project will fail the quality gate.",
+            ),
+        }
+
+    project_id = state["project_id"]
+    generated = state.get("developer_results", [])
+    generated_paths = set(generated[-1].get("files", [])) if generated else set()
+    allowed_paths = {
+        path for path in generated_paths
+        if path.startswith("backend/")
+        and path.endswith(".py")
+        and not PurePosixPath(path).name.startswith("test_")
+    }
+    existing_files = {}
+    for path in generated_paths:
+        try:
+            existing_files[path] = read_project_file(project_id, path)
+        except FileNotFoundError:
+            continue
+
+    prompt = (
+        "Diagnose this generated project's failing pytest run and make the smallest targeted fixes. "
+        "Only modify relevant existing Python implementation files under backend/; test files, "
+        "documentation, dependencies and frontend files are read-only. Return at most "
+        "five patches. Each patch must contain path, complete file content, and a concise explanation. "
+        "Do not change tests merely to hide a defect. If the failure cannot be fixed from the supplied "
+        "files, return an empty patches list.\n\n"
+        f"Pytest output:\n{test_output}\n\n"
+        f"Generated files:\n{existing_files}"
+    )
+    try:
+        response = model.with_structured_output(DebuggerResponse).invoke(prompt)
+        if isinstance(response, dict):
+            response = DebuggerResponse.model_validate(response)
+        if not isinstance(response, DebuggerResponse):
+            raise TypeError("Structured debugger response has an unexpected type")
+        patches = response.patches
+        if len(patches) > 5:
+            raise ValueError("Debugger returned more than five file patches")
+        changes = {}
+        explanations = []
+        for patch in patches:
+            if patch.path not in allowed_paths:
+                raise ValueError(f"Debugger attempted to patch an unapproved project file: {patch.path}")
+            if patch.path not in existing_files:
+                raise ValueError(f"Debugger attempted to patch a missing project file: {patch.path}")
+            changes[patch.path] = patch.content
+            explanations.append({"path": patch.path, "explanation": patch.explanation})
+        validate_generated_files({**existing_files, **changes})
+        written = [
+            write_project_file(project_id, path, content)
+            for path, content in changes.items()
+        ]
+        result = {
+            "attempt": count,
+            "status": "patched" if written else "no_patch",
+            "files_changed": written,
+            "explanations": explanations,
+        }
+        detail = (
+            f"Applied {len(written)} targeted file patch(es)."
+            if written
+            else "The debugger found no safe targeted patch; no files were changed."
+        )
+        current_stage = "testing" if count < max_debug_retries() else "quality_gate"
+    except Exception as exc:
+        result = {
+            "attempt": count,
+            "status": "failed",
+            "files_changed": [],
+            "explanation": f"Debugger could not safely apply a patch: {type(exc).__name__}: {exc}",
+        }
+        detail = result["explanation"]
+        current_stage = "testing" if count < max_debug_retries() else "quality_gate"
+        return {
+            "retry_count": count,
+            "debug_results": [result],
+            "errors": [detail],
+            "current_stage": current_stage,
+            **update(state, "debugger", "failed", "Debug patch failed", detail),
+        }
     return {
         "retry_count": count,
-        "debug_results": [{"issue": state["test_results"].get("output"), "attempt": count, "status": "needs_review"}],
-        "current_stage": "testing" if count < 3 else "quality_gate",
-        **update(state, "debugger", "active", "Diagnosing failures", f"Debug retry {count} of 3."),
+        "debug_results": [result],
+        "current_stage": current_stage,
+        **update(state, "debugger", "complete" if written else "failed", "Debugging attempt finished", detail),
     }
 
 
@@ -197,7 +316,7 @@ def route_tests(state: ProjectState):
 
 
 def route_debug(state: ProjectState):
-    if state.get("retry_count", 0) < 3:
+    if state.get("retry_count", 0) < max_debug_retries():
         return "tester"
     return "quality_gate"
 
