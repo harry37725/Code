@@ -70,6 +70,7 @@ def test_failed_generated_tests_are_patched_and_retested(monkeypatch, tmp_path):
     import app.graph as graph_module
 
     monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
+    monkeypatch.setenv("AUTO_APPROVE", "true")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.setattr(

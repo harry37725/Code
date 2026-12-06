@@ -18,4 +18,5 @@ class ProjectState(TypedDict, total=False):
     current_stage: str
     retry_count: int
     approval_status: str
+    approval_feedback: str
     errors: Annotated[list[str], add]

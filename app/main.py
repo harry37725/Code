@@ -1,22 +1,119 @@
+import atexit
+import asyncio
+import json
+import os
+from datetime import datetime, timezone
+from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
 
 from app.graph import build_graph
-from app.models import CreateProjectRequest
+from app.models import ApprovalRequest, CreateProjectRequest
+from app import store
 from app.workspace import make_archive
+
+
+store.initialize_store()
+_checkpointer_context = SqliteSaver.from_conn_string(str(store.database_path()))
+checkpointer = _checkpointer_context.__enter__()
+checkpointer.setup()
+atexit.register(_checkpointer_context.__exit__, None, None, None)
+graph = build_graph(checkpointer=checkpointer)
+
+
+def _origins() -> list[str]:
+    configured = os.getenv("CORS_ORIGINS")
+    if configured is None:
+        return ["http://127.0.0.1:5173", "http://localhost:5173"]
+    return [origin.strip() for origin in configured.split(",") if origin.strip()]
+
 
 app = FastAPI(title="Autonomous AI Engineering Team", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_origins(),
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Last-Event-ID"],
 )
 
-projects: dict[str, dict] = {}
-graph = build_graph()
+
+def _merge_update(state: dict[str, Any], delta: dict[str, Any]) -> dict[str, Any]:
+    for key, value in delta.items():
+        if key in {"updates", "developer_results", "debug_results", "errors"}:
+            state.setdefault(key, []).extend(value)
+        else:
+            state[key] = value
+    return state
+
+
+def _record_node_update(
+    project_id: str,
+    state: dict[str, Any],
+    node_name: str,
+    delta: dict[str, Any],
+) -> dict[str, Any]:
+    _merge_update(state, delta)
+    store.save_project(project_id, state, "running")
+    for update in delta.get("updates", []):
+        store.add_event(project_id, update)
+    return state
+
+
+def _run_project(project_id: str, initial: dict[str, Any] | Command) -> None:
+    config = {"configurable": {"thread_id": project_id}}
+    record = store.get_project(project_id)
+    if record is None:
+        return
+    state = record["state"]
+    try:
+        for chunk in graph.stream(initial, config=config, stream_mode="updates"):
+            if "__interrupt__" in chunk:
+                state["current_stage"] = "awaiting_approval"
+                state["approval_status"] = "pending"
+                store.save_project(project_id, state, "awaiting_approval")
+                store.add_event(project_id, {
+                    "agent": "approval",
+                    "status": "awaiting_approval",
+                    "title": "Plan ready for approval",
+                    "detail": "Review the requirements, architecture, and task plan before development.",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                })
+                return
+            for node_name, delta in chunk.items():
+                if isinstance(delta, dict):
+                    state = _record_node_update(project_id, state, node_name, delta)
+        gate = state.get("quality_gate", {})
+        if state.get("approval_status") == "rejected":
+            final_status = "rejected"
+        else:
+            final_status = "completed" if gate.get("approved") else "failed"
+        store.save_project(project_id, state, final_status)
+    except Exception as exc:
+        state["current_stage"] = "failed"
+        state.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
+        store.save_project(project_id, state, "failed")
+        store.add_event(project_id, {
+            "agent": "supervisor",
+            "status": "failed",
+            "title": "Project run failed",
+            "detail": f"{type(exc).__name__}: {exc}",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+
+
+def _project_response(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **record["state"],
+        "project_id": record["id"],
+        "user_request": record["request"],
+        "status": record["status"],
+        "created_at": record["created_at"],
+    }
 
 
 @app.get("/api/health")
@@ -28,31 +125,26 @@ def health():
 def list_projects():
     return [
         {
-            "project_id": project_id,
-            "user_request": project.get("user_request", ""),
-            "requirements": project.get("requirements", {}),
-            "current_stage": project.get("current_stage", "unknown"),
-            "approval_status": project.get("approval_status", "pending"),
-            "quality_gate": project.get("quality_gate", {}),
-            "test_results": project.get("test_results", {}),
+            "project_id": record["id"],
+            "user_request": record["request"],
+            "requirements": record["state"].get("requirements", {}),
+            "current_stage": record["state"].get("current_stage", "unknown"),
+            "approval_status": record["state"].get("approval_status", "pending"),
+            "status": record["status"],
+            "quality_gate": record["state"].get("quality_gate", {}),
+            "test_results": record["state"].get("test_results", {}),
         }
-        for project_id, project in projects.items()
+        for record in store.list_projects()
     ]
 
 
 @app.get("/api/activity")
 def list_activity():
-    activity = [
-        {**update, "project_id": project_id,
-         "project_name": project.get("requirements", {}).get("project_name", "Generated application")}
-        for project_id, project in projects.items()
-        for update in project.get("updates", [])
-    ]
-    return sorted(activity, key=lambda item: item["timestamp"], reverse=True)
+    return store.list_all_events()
 
 
-@app.post("/api/projects")
-def create_project(payload: CreateProjectRequest):
+@app.post("/api/projects", status_code=202)
+def create_project(payload: CreateProjectRequest, background_tasks: BackgroundTasks):
     project_id = str(uuid4())[:8]
     initial = {
         "project_id": project_id,
@@ -65,24 +157,98 @@ def create_project(payload: CreateProjectRequest):
         "approval_status": "pending",
         "current_stage": "requirements",
     }
-    try:
-        result = graph.invoke(initial)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-    projects[project_id] = result
-    return {"project_id": project_id, **result}
+    store.create_project(project_id, payload.prompt, initial)
+    background_tasks.add_task(_run_project, project_id, initial)
+    return {"project_id": project_id, "status": "running"}
 
 
 @app.get("/api/projects/{project_id}")
 def get_project(project_id: str):
-    if project_id not in projects:
+    record = store.get_project(project_id)
+    if record is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    return projects[project_id]
+    return _project_response(record)
+
+
+@app.get("/api/projects/{project_id}/events")
+async def project_events(
+    project_id: str,
+    request: Request,
+    after: int = Query(default=0, ge=0),
+):
+    if store.get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    cursor = after
+
+    async def stream_events():
+        nonlocal cursor
+        while True:
+            if await request.is_disconnected():
+                break
+            records = store.list_events(project_id, cursor)
+            for event in records:
+                cursor = event["id"]
+                yield f"id: {cursor}\ndata: {json.dumps(event)}\n\n"
+            record = store.get_project(project_id)
+            if record is None or record["status"] in {"completed", "failed", "rejected"}:
+                yield f"event: done\ndata: {json.dumps({'status': record['status'] if record else 'missing'})}\n\n"
+                break
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        stream_events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/projects/{project_id}/approve", status_code=202)
+def approve_project(
+    project_id: str,
+    payload: ApprovalRequest,
+    background_tasks: BackgroundTasks,
+):
+    record = store.get_project(project_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if record["status"] != "awaiting_approval":
+        raise HTTPException(status_code=409, detail="Project is not awaiting approval")
+    store.set_status(project_id, "running")
+    background_tasks.add_task(
+        _run_project,
+        project_id,
+        Command(resume={"approved": True, "feedback": payload.feedback}),
+    )
+    return {"project_id": project_id, "status": "running"}
+
+
+@app.post("/api/projects/{project_id}/reject", status_code=202)
+def reject_project(
+    project_id: str,
+    payload: ApprovalRequest,
+    background_tasks: BackgroundTasks,
+):
+    record = store.get_project(project_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if record["status"] != "awaiting_approval":
+        raise HTTPException(status_code=409, detail="Project is not awaiting approval")
+    store.set_status(project_id, "running")
+    background_tasks.add_task(
+        _run_project,
+        project_id,
+        Command(resume={"approved": False, "feedback": payload.feedback}),
+    )
+    return {"project_id": project_id, "status": "running"}
 
 
 @app.get("/api/projects/{project_id}/archive")
 def download_archive(project_id: str):
-    if project_id not in projects:
+    if store.get_project(project_id) is None:
         raise HTTPException(status_code=404, detail="Project not found")
     archive = make_archive(project_id)
-    return {"download_url": f"/downloads/{archive.name}", "project_id": project_id}
+    return FileResponse(
+        archive,
+        media_type="application/zip",
+        filename=archive.name,
+    )

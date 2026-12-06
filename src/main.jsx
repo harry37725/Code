@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bot, Check, ChevronRight, Circle, LoaderCircle, Play, Send, Terminal } from "lucide-react";
 import "./styles.css";
@@ -21,6 +21,52 @@ function App() {
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    const projectId = project?.project_id;
+    if (!projectId) return undefined;
+    let fallbackTimer;
+    let active = true;
+    const refreshProject = async () => {
+      const response = await fetch(`/api/projects/${projectId}`);
+      if (!response.ok) throw new Error(await response.text());
+      const updated = await response.json();
+      if (active) setProject(updated);
+      return updated;
+    };
+    const events = new EventSource(`/api/projects/${projectId}/events`);
+    const onEvent = () => {
+      refreshProject().catch((err) => setError(err.message));
+    };
+    const startPolling = () => {
+      if (fallbackTimer) return;
+      fallbackTimer = window.setInterval(async () => {
+        try {
+          const [updated, activityResponse] = await Promise.all([
+            refreshProject(),
+            fetch("/api/activity"),
+          ]);
+          if (activityResponse.ok && active) setActivity(await activityResponse.json());
+          if (["completed", "failed", "rejected"].includes(updated.status)) {
+            window.clearInterval(fallbackTimer);
+          }
+        } catch (err) {
+          if (active) setError(err.message);
+        }
+      }, 1500);
+    };
+    events.onmessage = onEvent;
+    events.addEventListener("done", onEvent);
+    events.onerror = () => {
+      events.close();
+      startPolling();
+    };
+    return () => {
+      active = false;
+      events.close();
+      if (fallbackTimer) window.clearInterval(fallbackTimer);
+    };
+  }, [project?.project_id]);
 
   async function navigate(view) {
     setActiveView(view);
@@ -73,6 +119,22 @@ function App() {
     }
   }
 
+  async function submitDecision(decision) {
+    if (!project?.project_id) return;
+    setError("");
+    try {
+      const response = await fetch(`/api/projects/${project.project_id}/${decision}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feedback: decision === "reject" ? "Please revise the plan." : "" }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      setProject((current) => ({ ...current, status: "running", approval_status: "pending" }));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   const updates = project?.updates || [];
   const progress = Math.min(100, updates.filter((item) => item.status === "complete").length * 14);
 
@@ -103,7 +165,7 @@ function App() {
             <span className="eyebrow">AUTONOMOUS WORKSPACE</span>
             <h1>{activeView === "projects" ? "Projects" : activeView === "activity" ? "Activity" : "Build new application"}</h1>
           </div>
-          <div className="status"><span /> System ready</div>
+          <div className="status"><span /> {project?.status || "System ready"}</div>
         </header>
 
         {activeView === "workspace" && <section className="composer">
@@ -162,6 +224,10 @@ function App() {
                   {project.quality_gate?.approved ? "Approved" : "Pending"}
                 </strong></div>
                 <div><span>Tests</span><strong>{project.test_results?.passed ? "Passing" : "Failed"}</strong></div>
+                {project.status === "awaiting_approval" && <div className="approval-actions">
+                  <span>Approve implementation plan?</span>
+                  <span><button onClick={() => submitDecision("approve")}>Approve</button><button onClick={() => submitDecision("reject")}>Reject</button></span>
+                </div>}
               </div>
             ) : (
               <div className="empty right">Waiting for a project</div>

@@ -8,8 +8,10 @@ dependencies = [
   "uvicorn",
   "langchain",
   "langgraph",
+  "langgraph-checkpoint-sqlite",
   "langchain-openai",
   "langchain-google-genai",
+  "ruff",
   "python-dotenv",
 ]
 

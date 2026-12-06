@@ -9,3 +9,4 @@ projects/*/
 !projects/.gitkeep
 projects/*.zip
 .pytest_cache/
+app/*.sqlite3

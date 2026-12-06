@@ -74,6 +74,10 @@ textarea::placeholder { color: #60766d; }
 .project-stage, .activity-agent { color: #80b89d; font-size: 10px; text-transform: capitalize; }
 .activity-item .event-dot { width: 20px; height: 20px; }
 .list-empty { justify-content: center; height: 240px; }
+.approval-actions { gap: 12px; }
+.approval-actions > span:last-child { display: flex; gap: 8px; }
+.approval-actions button { padding: 7px 10px; border: 1px solid #335443; border-radius: 6px; color: #cde7d7; background: #10241c; font-size: 10px; cursor: pointer; }
+.approval-actions button:last-child { color: #e7b5ac; border-color: #70463f; background: #291a18; }
 @media (max-width: 900px) {
   .shell { grid-template-columns: 74px 1fr; }
   aside { padding: 20px 12px; }

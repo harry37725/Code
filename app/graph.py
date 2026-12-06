@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from langgraph.graph import END, StateGraph
+from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from app.generator import (
@@ -254,6 +255,37 @@ def planner_node(state: ProjectState):
         **({"errors": errors} if errors else {}),
         **update(state, "planner", "complete", "Implementation plan created", "Four dependency-linked implementation tasks defined."),
     }
+
+
+def approval_node(state: ProjectState):
+    if os.getenv("AUTO_APPROVE", "").lower() == "true":
+        decision = {"approved": True, "feedback": "Automatically approved by configuration."}
+    else:
+        decision = interrupt({
+            "type": "human_approval",
+            "project_id": state["project_id"],
+            "requirements": state.get("requirements", {}),
+            "architecture": state.get("architecture", {}),
+            "task_plan": state.get("task_plan", []),
+        })
+    approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
+    feedback = str(decision.get("feedback", "")) if isinstance(decision, dict) else ""
+    return {
+        "approval_status": "approved" if approved else "rejected",
+        "approval_feedback": feedback,
+        "current_stage": "development" if approved else "rejected",
+        **update(
+            state,
+            "approval",
+            "approved" if approved else "rejected",
+            "Plan approval",
+            feedback or ("Implementation approved." if approved else "Implementation rejected."),
+        ),
+    }
+
+
+def route_approval(state: ProjectState):
+    return "developer" if state.get("approval_status") == "approved" else "quality_gate"
 
 
 def _task_owns_file(task: dict[str, Any], path: str) -> bool:
@@ -633,6 +665,11 @@ def quality_gate_node(state: ProjectState):
             missing.append(path)
     files_present = not missing
     reasons = []
+    approval_status = state.get("approval_status")
+    if approval_status == "rejected":
+        reasons.append(f"Implementation plan was rejected: {state.get('approval_feedback', 'No feedback provided')}")
+    elif approval_status != "approved":
+        reasons.append("Human approval is missing.")
     if not tests_passed:
         reasons.append("Generated tests did not pass.")
     if not review_approved:
@@ -640,7 +677,7 @@ def quality_gate_node(state: ProjectState):
     if missing:
         reasons.append(f"Required files are missing: {', '.join(sorted(missing))}.")
     gate = {
-        "approved": tests_passed and review_approved and files_present,
+        "approved": tests_passed and review_approved and files_present and approval_status == "approved",
         "tests": tests_passed,
         "review": review_approved,
         "files_present": files_present,
@@ -648,7 +685,7 @@ def quality_gate_node(state: ProjectState):
     }
     return {
         "quality_gate": gate,
-        "approval_status": "approved" if gate["approved"] else "blocked",
+        "approval_status": "rejected" if approval_status == "rejected" else ("approved" if gate["approved"] else "blocked"),
         "current_stage": "complete" if gate["approved"] else "failed",
         **update(
             state,
@@ -682,11 +719,12 @@ def route_debug(state: ProjectState):
     return "quality_gate"
 
 
-def build_graph():
+def build_graph(checkpointer=None):
     graph = StateGraph(ProjectState)
     graph.add_node("requirements", requirements_node)
     graph.add_node("architect", architect_node)
     graph.add_node("planner", planner_node)
+    graph.add_node("approval", approval_node)
     graph.add_node("developer", developer_node)
     graph.add_node("tester", tester_node)
     graph.add_node("debugger", debugger_node)
@@ -697,7 +735,12 @@ def build_graph():
     graph.set_entry_point("requirements")
     graph.add_edge("requirements", "architect")
     graph.add_edge("architect", "planner")
-    graph.add_edge("planner", "developer")
+    graph.add_edge("planner", "approval")
+    graph.add_conditional_edges(
+        "approval",
+        route_approval,
+        {"developer": "developer", "quality_gate": "quality_gate"},
+    )
     graph.add_edge("developer", "tester")
     graph.add_conditional_edges("tester", route_tests, {"reviewer": "reviewer", "debugger": "debugger"})
     graph.add_conditional_edges("debugger", route_debug, {"tester": "tester", "quality_gate": "quality_gate"})
@@ -708,4 +751,4 @@ def build_graph():
     )
     graph.add_edge("documentation", "quality_gate")
     graph.add_edge("quality_gate", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)

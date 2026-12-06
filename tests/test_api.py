@@ -15,6 +15,7 @@ def test_create_project(monkeypatch, tmp_path):
 
     monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.setattr("app.graph.get_chat_model", lambda: None)
+    monkeypatch.setenv("AUTO_APPROVE", "true")
     monkeypatch.setattr(
         "app.graph.run_tests",
         lambda _workspace: {
@@ -27,9 +28,10 @@ def test_create_project(monkeypatch, tmp_path):
     response = client.post("/api/projects", json={
         "prompt": "Build a shopping app with a product catalog and checkout"
     })
-    assert response.status_code == 200
-    body = response.json()
-    assert body["project_id"]
+    assert response.status_code == 202
+    project_id = response.json()["project_id"]
+    body = client.get(f"/api/projects/{project_id}").json()
+    assert body["project_id"] == project_id
     assert body["developer_results"][0]["generation_mode"] == "shopping_template"
     generated_paths = {
         path for result in body["developer_results"] for path in result["files"]
@@ -43,11 +45,22 @@ def test_create_project(monkeypatch, tmp_path):
     assert "/api/orders" in (project_dir / "backend/main.py").read_text()
 
 
-def test_projects_and_activity_views_return_created_project():
+def test_projects_and_activity_views_return_created_project(monkeypatch):
+    monkeypatch.setenv("AUTO_APPROVE", "true")
+    monkeypatch.setattr(
+        "app.graph.run_tests",
+        lambda _workspace: {
+            "passed": True,
+            "exit_code": 0,
+            "output": "Generated tests passed in test fixture.",
+            "runner": "test-double",
+        },
+    )
     response = client.post("/api/projects", json={
         "prompt": "Build a project tracker for a small team"
     })
     project_id = response.json()["project_id"]
+    assert client.get(f"/api/projects/{project_id}").status_code == 200
 
     projects = client.get("/api/projects")
     activity = client.get("/api/activity")
